@@ -20,7 +20,6 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import com.example.rag.TestcontainersConfiguration;
 import com.example.rag.product.entity.Product;
-import com.example.rag.product.repository.ProductDocumentRepository;
 import com.example.rag.product.repository.ProductRepository;
 import com.example.rag.product.service.ProductService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,12 +39,8 @@ class ProductControllerTest {
 	@Autowired
 	private ProductRepository productRepository;
 
-	@Autowired
-	private ProductDocumentRepository productDocumentRepository;
-
 	@BeforeEach
 	void setUp() {
-		productDocumentRepository.deleteAll();
 		productRepository.deleteAll();
 	}
 

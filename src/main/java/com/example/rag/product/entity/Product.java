@@ -3,6 +3,10 @@ package com.example.rag.product.entity;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.hibernate.annotations.Array;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -21,6 +25,10 @@ public class Product {
 	private Long id;
 
 	private String name;
+
+	@JdbcTypeCode(SqlTypes.VECTOR)
+	@Array(length = 384)
+	private float[] embedding;
 
 	@OneToMany(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true)
 	private List<ProductKeyword> keywords = new ArrayList<>();

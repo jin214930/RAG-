@@ -1,53 +1,41 @@
 package com.example.rag.product.service;
 
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 import org.springframework.ai.embedding.EmbeddingModel;
-import org.springframework.data.elasticsearch.client.elc.ElasticsearchTemplate;
-import org.springframework.data.elasticsearch.client.elc.NativeQuery;
-import org.springframework.data.elasticsearch.core.SearchHit;
-import org.springframework.data.elasticsearch.core.SearchHits;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Score;
+import org.springframework.data.domain.ScoringFunction;
+import org.springframework.data.domain.SearchResult;
+import org.springframework.data.domain.Vector;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.example.rag.product.document.ProductDocument;
 import com.example.rag.product.entity.Product;
 import com.example.rag.product.entity.ProductKeyword;
-import com.example.rag.product.repository.ProductDocumentRepository;
 import com.example.rag.product.repository.ProductRepository;
 
-import co.elastic.clients.elasticsearch._types.KnnSearch;
 import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
 public class ProductService {
 	private final ProductRepository productRepository;
-	private final ProductDocumentRepository productDocumentRepository;
 	private final EmbeddingModel embeddingModel;
-	private final ElasticsearchTemplate elasticsearchTemplate;
-
-	protected Product _create(String name, List<String> keywords) {
-		Product product = new Product();
-		product.setName(name);
-
-		keywords.forEach(product::addKeyword);
-		return productRepository.save(product);
-	}
 
 	@Transactional
 	public Product create(String name, List<String> keywords) {
-		Product product = this._create(name, keywords);
-		List<float[]> embeddings = embeddingModel.embed(keywords);
-		ProductDocument document = new ProductDocument();
-		document.setId(product.getId());
-		document.setEmbedding(calculateAverage(embeddings));
-		productDocumentRepository.save(document);
-		return product;
+		Product product = new Product();
+		product.setName(name);
+		keywords.forEach(product::addKeyword);
+
+		if (!keywords.isEmpty()) {
+			List<float[]> embeddings = embeddingModel.embed(keywords);
+			product.setEmbedding(calculateAverage(embeddings));
+		}
+
+		return productRepository.save(product);
 	}
 
 	public Optional<Product> findById(Long id) {
@@ -56,10 +44,6 @@ public class ProductService {
 
 	public List<Product> findAll() {
 		return productRepository.findAll().stream().toList();
-	}
-
-	public Optional<ProductDocument> findDocumentById(Long id) {
-		return productDocumentRepository.findById(id);
 	}
 
 	@Transactional
@@ -71,25 +55,19 @@ public class ProductService {
 		product.getKeywords().clear();
 		keywords.forEach(product::addKeyword);
 
-		Product savedProduct = productRepository.save(product);
-
-		ProductDocument doc = productDocumentRepository.findById(id)
-			.orElse(new ProductDocument());
-		doc.setId(savedProduct.getId());
-
 		if (!keywords.isEmpty()) {
 			List<float[]> embeddings = embeddingModel.embed(keywords);
-			doc.setEmbedding(calculateAverage(embeddings));
+			product.setEmbedding(calculateAverage(embeddings));
+		} else {
+			product.setEmbedding(null);
 		}
 
-		productDocumentRepository.save(doc);
-		return savedProduct;
+		return productRepository.save(product);
 	}
 
 	@Transactional
 	public void delete(Long id) {
 		productRepository.deleteById(id);
-		productDocumentRepository.deleteById(id);
 	}
 
 	public List<Product> knnSearch(List<String> keywords, int k) {
@@ -100,60 +78,27 @@ public class ProductService {
 		List<float[]> embeddings = embeddingModel.embed(keywords);
 		float[] queryVector = calculateAverage(embeddings);
 
-		List<ProductDocument> docs = knnSearchByVector(queryVector, "embedding", k, k * 2);
-		List<Long> ids = docs.stream().map(ProductDocument::getId).toList();
-
-		// KNN 결과 순서대로 정렬
-		Map<Long, Product> productMap = productRepository.findAllById(ids).stream()
-			.collect(Collectors.toMap(Product::getId, p -> p));
-
-		return ids.stream()
-			.map(productMap::get)
-			.filter(Objects::nonNull)
+		return productRepository.searchByEmbeddingNear(Vector.of(queryVector),
+				Score.of(Double.MAX_VALUE, ScoringFunction.euclidean()), Limit.of(k))
+			.stream()
+			.map(SearchResult::getContent)
 			.toList();
 	}
 
 	@Transactional(readOnly = true)
-	public List<Product> findSimilarProducts(Long id, int k) {
-		Product product = productRepository.findById(id)
-			.orElseThrow(() -> new RuntimeException("Product not found: " + id));
+	public List<Product> findSimilarProducts(Long productId, int k) {
+		Product product = productRepository.findById(productId)
+			.orElseThrow(() -> new RuntimeException("Product not found: " + productId));
 
 		List<String> keywords = product.getKeywords().stream()
 			.map(ProductKeyword::getKeyword)
 			.toList();
 
+		// 자기 자신을 제외하기 위해 k+1개를 검색한 후 필터링
 		return knnSearch(keywords, k + 1).stream()
-			.filter(p -> !p.getId().equals(id))
+			.filter(p -> !p.getId().equals(productId))
 			.limit(k)
 			.toList();
-	}
-
-	public List<ProductDocument> knnSearchByVector(float[] queryVector, String field, int k, int numCandidates) {
-		List<Float> vectorList = toFloatList(queryVector);
-
-		KnnSearch knnSearch = KnnSearch.of(knn -> knn
-			.queryVector(vectorList)
-			.field(field)
-			.k(k)
-			.numCandidates(numCandidates)
-		);
-
-		NativeQuery query = NativeQuery.builder()
-			.withKnnSearches(knnSearch)
-			.build();
-
-		SearchHits<ProductDocument> searchHits = elasticsearchTemplate.search(query, ProductDocument.class);
-		return searchHits.getSearchHits().stream()
-			.map(SearchHit::getContent)
-			.toList();
-	}
-
-	private List<Float> toFloatList(float[] array) {
-		List<Float> list = new java.util.ArrayList<>(array.length);
-		for (float v : array) {
-			list.add(v);
-		}
-		return list;
 	}
 
 	private float[] calculateAverage(List<float[]> vectors) {
