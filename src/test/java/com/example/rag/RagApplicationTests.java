@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Import;
 
 import com.example.rag.product.entity.Product;
 import com.example.rag.product.repository.ProductRepository;
+import com.example.rag.product.service.ProductChatService;
 import com.example.rag.product.service.ProductService;
 
 @Import(TestcontainersConfiguration.class)
@@ -24,6 +25,9 @@ class RagApplicationTests {
 
 	@Autowired
 	private ProductService productService;
+
+	@Autowired
+	private ProductChatService productChatService;
 
 	@BeforeEach
 	void setUp() {
@@ -249,5 +253,58 @@ class RagApplicationTests {
 		assertNotNull(results);
 		assertTrue(results.isEmpty(), "Empty keywords should return empty list");
 		System.out.println("Empty keywords handling: result count = " + results.size());
+	}
+
+	@Test
+	@DisplayName("ChatMemory - 단기 메모리 테스트 (동일 userId)")
+	void t13() {
+		productService.create("노트북", List.of("전자기기", "컴퓨터"));
+		String userId = "test-user-1";
+
+		var response1 = productChatService.chat("노트북 추천해줘", userId);
+		assertNotNull(response1);
+		assertNotNull(response1.message());
+		System.out.println("첫 번째 응답: " + response1.message());
+
+		var response2 = productChatService.chat("그 중에서 제일 추천할만한건?", userId);
+		assertNotNull(response2);
+		assertNotNull(response2.message());
+		System.out.println("두 번째 응답: " + response2.message());
+	}
+
+	@Test
+	@DisplayName("ChatMemory - 다른 userId는 별도 메모리 사용")
+	void t14() {
+		productService.create("스마트폰", List.of("전자기기", "모바일"));
+		productService.create("노트북", List.of("전자기기", "컴퓨터"));
+		String userId1 = "user-A";
+		String userId2 = "user-B";
+
+		var responseA1 = productChatService.chat("스마트폰 추천해줘", userId1);
+		assertNotNull(responseA1);
+		System.out.println("User A 첫 번째 응답: " + responseA1.message());
+
+		var responseB1 = productChatService.chat("노트북 추천해줘", userId2);
+		assertNotNull(responseB1);
+		System.out.println("User B 첫 번째 응답: " + responseB1.message());
+
+		var responseA2 = productChatService.chat("방금 추천해준 것 중에서 가장 좋은건?", userId1);
+		assertNotNull(responseA2);
+		System.out.println("User A 두 번째 응답: " + responseA2.message());
+	}
+
+	@Test
+	@DisplayName("ChatMemory - 스트리밍 채팅 메모리 테스트")
+	void t15() {
+		productService.create("태블릿", List.of("전자기기", "터치스크린"));
+		String userId = "stream-user";
+
+		StringBuilder result = new StringBuilder();
+		productChatService.chatStream("태블릿 추천해줘", userId)
+			.doOnNext(result::append)
+			.blockLast();
+
+		assertFalse(result.toString().isEmpty());
+		System.out.println("스트리밍 응답: " + result);
 	}
 }
