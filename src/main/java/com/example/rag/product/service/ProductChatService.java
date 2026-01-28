@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import com.example.rag.product.tool.ProductSearchTool;
 
 import lombok.RequiredArgsConstructor;
+import reactor.core.publisher.Flux;
 
 @Service
 @RequiredArgsConstructor
@@ -38,6 +39,15 @@ public class ProductChatService {
 			.content();
 
 		return new ChatResponse(response);
+	}
+
+	public Flux<String> chatStream(String userMessage) {
+		return chatClient.prompt()
+			.system(SYSTEM_PROMPT)
+			.user(userMessage)
+			.tools(productSearchTool)
+			.stream()
+			.content();
 	}
 
 	public record ChatResponse(String message) {

@@ -1,7 +1,9 @@
 package com.example.rag.product.controller;
 
+import java.io.IOException;
 import java.util.List;
 
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,12 +14,14 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.example.rag.product.entity.Product;
 import com.example.rag.product.service.ProductChatService;
 import com.example.rag.product.service.ProductService;
 
 import lombok.RequiredArgsConstructor;
+import reactor.core.publisher.Flux;
 
 @RestController
 @RequestMapping("/api/v1/products")
@@ -89,6 +93,34 @@ public class ProductController {
 	public ResponseEntity<ChatResponse> chat(@RequestBody ChatRequest request) {
 		var response = productChatService.chat(request.message());
 		return ResponseEntity.ok(new ChatResponse(response.message()));
+	}
+
+	@GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	public SseEmitter chat(@RequestParam String message) {
+		SseEmitter emitter = new SseEmitter(0L);
+
+		// 2. ChatClient를 통해 스트림(Flux) 요청
+		Flux<String> response = productChatService.chatStream(message);
+
+		// 3. 스트림 구독 및 전송
+		response.subscribe(
+			r -> {
+				try {
+					// 토큰 텍스트 추출
+					if (r != null) {
+						emitter.send(SseEmitter.event()
+							.name("message")
+							.data(r));
+					}
+				} catch (IOException e) {
+					emitter.completeWithError(e);
+				}
+			},
+			error -> emitter.completeWithError(error), // 에러 발생 시
+			() -> emitter.complete() // 스트림 종료 시
+		);
+
+		return emitter;
 	}
 
 	// ==================== Request DTOs ====================
