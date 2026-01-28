@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
-import java.util.stream.StreamSupport;
 
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.data.elasticsearch.client.elc.ElasticsearchTemplate;
@@ -13,14 +12,15 @@ import org.springframework.data.elasticsearch.client.elc.NativeQuery;
 import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.example.rag.product.document.ProductDocument;
 import com.example.rag.product.entity.Product;
+import com.example.rag.product.entity.ProductKeyword;
 import com.example.rag.product.repository.ProductDocumentRepository;
 import com.example.rag.product.repository.ProductRepository;
 
 import co.elastic.clients.elasticsearch._types.KnnSearch;
-import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 
 @Service
@@ -92,19 +92,39 @@ public class ProductService {
 		productDocumentRepository.deleteById(id);
 	}
 
-	public List<Product> knnSearch(String query, int k) {
-		float[] queryEmbedding = embeddingModel.embed(query);
-		List<ProductDocument> docs = knnSearchByVector(queryEmbedding, "embedding", k, k * 2);
+	public List<Product> knnSearch(List<String> keywords, int k) {
+		if (keywords == null || keywords.isEmpty()) {
+			return List.of();
+		}
+
+		List<float[]> embeddings = embeddingModel.embed(keywords);
+		float[] queryVector = calculateAverage(embeddings);
+
+		List<ProductDocument> docs = knnSearchByVector(queryVector, "embedding", k, k * 2);
 		List<Long> ids = docs.stream().map(ProductDocument::getId).toList();
 
 		// KNN 결과 순서대로 정렬
-		Map<Long, Product> productMap = StreamSupport
-			.stream(productRepository.findAllById(ids).spliterator(), false)
+		Map<Long, Product> productMap = productRepository.findAllById(ids).stream()
 			.collect(Collectors.toMap(Product::getId, p -> p));
 
 		return ids.stream()
 			.map(productMap::get)
 			.filter(Objects::nonNull)
+			.toList();
+	}
+
+	@Transactional(readOnly = true)
+	public List<Product> findSimilarProducts(Long id, int k) {
+		Product product = productRepository.findById(id)
+			.orElseThrow(() -> new RuntimeException("Product not found: " + id));
+
+		List<String> keywords = product.getKeywords().stream()
+			.map(ProductKeyword::getKeyword)
+			.toList();
+
+		return knnSearch(keywords, k + 1).stream()
+			.filter(p -> !p.getId().equals(id))
+			.limit(k)
 			.toList();
 	}
 
@@ -155,5 +175,4 @@ public class ProductService {
 
 		return sum;
 	}
-
 }
